@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>EQ-30 Graphic Equalizer</title>
+<meta name="claude:search" content="A 30-band graphic equalizer music player. Load songs from your phone, drag 30 vertical faders from 25 Hz to 20 kHz, pick presets such as bass boost or vocal, and watch the combined response curve. Styled like a studio hardware third-octave graphic EQ.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700&display=swap">
+<style>
+:root{--bg:#dfe3e7;--panel:#eceff2;--ink:#1c2329;--mute:#5d6872;--track:#9aa5af;--cap:#fbfcfd;--hot:#e0472f;--curve:#12766a;--line:#c3cad1;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--f:'Barlow Semi Condensed','Arial Narrow',system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14191e;--panel:#1d242b;--ink:#e6eaee;--mute:#8c98a3;--track:#3b4651;--cap:#d5dbe0;--hot:#ff6a50;--curve:#3fcdb8;--line:#2d3640;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14191e;--panel:#1d242b;--ink:#e6eaee;--mute:#8c98a3;--track:#3b4651;--cap:#d5dbe0;--hot:#ff6a50;--curve:#3fcdb8;--line:#2d3640;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 15px/1.3 var(--f)}
+main{max-width:760px;margin:0 auto;padding:12px;display:grid;gap:12px}
+h1{margin:0;font-size:22px;font-weight:700;letter-spacing:.02em}
+.panel{background:var(--panel);border-radius:10px;padding:12px;display:grid;gap:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+.btn{font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-height:44px;cursor:pointer}
+.btn.on{background:var(--ink);color:var(--bg)}
+.btn:focus-visible,input:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+input[type=range]{width:100%;accent-color:var(--hot)}
+#name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:75%}
+#cnt,.hint{color:var(--mute);font-size:13px}
+#curve{width:100%;height:120px;display:block}
+#strip{display:flex;overflow-x:auto;padding:12px 6px 10px;background:var(--panel);border-radius:10px}
+.band{flex:0 0 46px;display:flex;flex-direction:column;align-items:center;gap:8px;touch-action:pan-x;user-select:none}
+.band output{font-size:11px;color:var(--mute);height:14px;font-variant-numeric:tabular-nums}
+.band output.nz{color:var(--ink);font-weight:700}
+.band label{font-size:12px;font-weight:700;padding:4px 0;cursor:pointer}
+.track{position:relative;width:6px;height:220px;background:var(--track);border-radius:3px}
+.zero{position:absolute;left:-8px;right:-8px;top:50%;height:1px;background:var(--mute)}
+.cap{position:absolute;left:50%;width:30px;height:18px;margin:-9px 0 0 -15px;background:var(--cap);border-radius:3px;box-shadow:0 1px 3px #0006}
+.cap::after{content:"";position:absolute;left:4px;right:4px;top:8px;height:2px;background:var(--hot)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+</style></head>
+<body><main>
+<div class="row"><h1>EQ-30</h1><span class="hint">25 Hz to 20 kHz, 1/3 octave</span></div>
+
+<section class="panel">
+ <div class="row"><b id="name">No track loaded</b><span id="cnt"></span></div>
+ <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Seek">
+ <div class="row">
+  <button class="btn" id="load">Load songs</button>
+  <button class="btn" id="prev">Prev</button>
+  <button class="btn" id="play">Play</button>
+  <button class="btn" id="next">Next</button>
+  <button class="btn on" id="eq">EQ on</button>
+ </div>
+ <input id="file" type="file" accept="audio/*" multiple hidden>
+</section>
+
+<canvas id="curve" aria-label="Combined frequency response"></canvas>
+
+<div id="strip"></div>
+<div class="hint">Drag a fader up or down. Swipe sideways between faders. Tap a frequency to reset that band.</div>
+
+<section class="panel">
+ <div class="chips" id="presets"></div>
+ <div class="row"><label for="pre">Preamp</label><output id="preOut">0 dB</output></div>
+ <input id="pre" type="range" min="-12" max="12" step="0.5" value="0">
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const F=[25,31.5,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000];
+const Q=4.32,R=12;
+const gains=F.map(()=>0);let preGain=0,on=true,ctx,filters=[],pre,tracks=[],cur=-1;
+try{const s=JSON.parse(localStorage.getItem('eq30'));if(s&&s.g&&s.g.length==30){s.g.forEach((v,i)=>gains[i]=v);preGain=s.p||0}}catch(e){}
+const audio=new Audio();audio.preload='auto';
+const fmt=f=>f>=1000?(f/1000)+'k':''+f;
+const eff=i=>on?gains[i]:0;
+
+function save(){try{localStorage.setItem('eq30',JSON.stringify({g:gains,p:preGain}))}catch(e){}}
+function init(){
+ if(ctx)return;
+ ctx=new (window.AudioContext||window.webkitAudioContext)();
+ const src=ctx.createMediaElementSource(audio);
+ pre=ctx.createGain();let n=src.connect(pre);
+ filters=F.map((f,i)=>{const b=ctx.createBiquadFilter();b.type='peaking';b.frequency.value=f;b.Q.value=Q;b.gain.value=eff(i);n.connect(b);n=b;return b});
+ n.connect(ctx.destination);apply();
+}
+function apply(){
+ if(!ctx)return;
+ filters.forEach((b,i)=>b.gain.setTargetAtTime(eff(i),ctx.currentTime,0.02));
+ pre.gain.setTargetAtTime(Math.pow(10,preGain/20),ctx.currentTime,0.02);
+}
+
+// UI: faders
+const strip=$('strip'),els=[];
+F.forEach((f,i)=>{
+ const d=document.createElement('div');d.className='band';
+ d.innerHTML='<output></output><div class="track"><i class="zero"></i><b class="cap"></b></div><label></label>';
+ d.querySelector('label').textContent=fmt(f);
+ strip.appendChild(d);els.push(d);
+ const tr=d.querySelector('.track');
+ const set=e=>{const r=tr.getBoundingClientRect();let v=R-(e.clientY-r.top)/r.height*2*R;v=Math.round(Math.max(-R,Math.min(R,v))*2)/2;if(v!==gains[i]){gains[i]=v;render(i);apply();draw();save()}};
+ let st=null;
+ d.addEventListener('pointerdown',e=>{st={x:e.clientX,y:e.clientY,m:null};d.setPointerCapture(e.pointerId)});
+ d.addEventListener('pointermove',e=>{
+  if(!st)return;
+  if(!st.m){const dx=Math.abs(e.clientX-st.x),dy=Math.abs(e.clientY-st.y);if(dx+dy<6)return;st.m=dy>dx?'v':'h'}
+  if(st.m==='v')set(e);
+ });
+ d.addEventListener('pointerup',e=>{if(st&&!st.m&&e.target.tagName!=='LABEL')set(e);st=null});
+ d.addEventListener('pointercancel',()=>{st=null});
+ d.querySelector('label').addEventListener('click',()=>{gains[i]=0;render(i);apply();draw();save()});
+});
+function render(i){
+ const v=gains[i],d=els[i];
+ d.querySelector('.cap').style.top=((R-v)/(2*R)*100)+'%';
+ const o=d.querySelector('output');o.textContent=(v>0?'+':'')+v;o.className=v?'nz':'';
+}
+
+// response curve
+function mag(f,g,w){
+ const A=Math.pow(10,g/40),w0=2*Math.PI*f/48000,al=Math.sin(w0)/(2*Q),c=Math.cos(w0);
+ const b=[1+al*A,-2*c,1-al*A],a=[1+al/A,-2*c,1-al/A];
+ const re=k=>k.reduce((s,v,j)=>s+v*Math.cos(j*w),0),im=k=>k.reduce((s,v,j)=>s-v*Math.sin(j*w),0);
+ return Math.hypot(re(b),im(b))/Math.hypot(re(a),im(a));
+}
+function draw(){
+ const c=$('curve'),r=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
+ c.width=w*r;c.height=h*r;const g=c.getContext('2d');g.scale(r,r);
+ const cs=getComputedStyle(document.documentElement),y=db=>h/2-db/15*(h/2-4);
+ g.strokeStyle=cs.getPropertyValue('--line');g.lineWidth=1;
+ [-12,-6,0,6,12].forEach(d=>{g.beginPath();g.moveTo(0,y(d));g.lineTo(w,y(d));g.stroke()});
+ const N=Math.max(60,Math.floor(w/3)),pts=[];
+ for(let k=0;k<=N;k++){
+  const f=20*Math.pow(1000,k/N),wr=2*Math.PI*f/48000;let s=0;
+  gains.forEach((v,i)=>{const e=eff(i);if(e)s+=20*Math.log10(mag(F[i],e,wr))});
+  pts.push([k/N*w,y(Math.max(-15,Math.min(15,s)))]);
+ }
+ const col=cs.getPropertyValue('--curve');
+ g.beginPath();pts.forEach((p,k)=>k?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));
+ g.strokeStyle=col;g.lineWidth=2.5;g.stroke();
+ g.lineTo(w,y(0));g.lineTo(0,y(0));g.globalAlpha=.15;g.fillStyle=col;g.fill();g.globalAlpha=1;
+}
+
+// presets
+const cl=(v,a,b)=>Math.max(a,Math.min(b,v)),l2=Math.log2;
+const bass=f=>8*cl(1-l2(f/25)/3.5,0,1),treb=f=>8*cl(l2(f/2000)/2.7,0,1);
+const P={
+ Flat:f=>0,
+ 'Bass boost':bass,
+ 'Treble boost':treb,
+ Vocal:f=>5*Math.exp(-Math.pow(l2(f/2000)/1.2,2))-(f<100?3:0),
+ Loudness:f=>bass(f)*.9+treb(f)*.8-(f>400&&f<1600?2:0)
+};
+Object.keys(P).forEach(n=>{
+ const b=document.createElement('button');b.className='btn';b.textContent=n;
+ b.onclick=()=>{F.forEach((f,i)=>{gains[i]=cl(Math.round(P[n](f)*2)/2,-R,R)});all();};
+ $('presets').appendChild(b);
+});
+function all(){F.forEach((f,i)=>render(i));apply();draw();save()}
+
+// preamp + EQ toggle
+$('pre').value=preGain;$('preOut').textContent=(preGain>0?'+':'')+preGain+' dB';
+$('pre').oninput=e=>{preGain=+e.target.value;$('preOut').textContent=(preGain>0?'+':'')+preGain+' dB';apply();save()};
+$('eq').onclick=e=>{on=!on;e.target.textContent=on?'EQ on':'EQ off';e.target.classList.toggle('on',on);apply();draw()};
+
+// player
+$('load').onclick=()=>$('file').click();
+$('file').onchange=e=>{
+ const fl=[...e.target.files];if(!fl.length)return;
+ const start=tracks.length;tracks.push(...fl);
+ if(cur<0)go(start,false);else info();
+ e.target.value='';
+};
+function info(){
+ $('name').textContent=cur<0?'No track loaded':tracks[cur].name.replace(/\.[^.]+$/,'');
+ $('cnt').textContent=tracks.length?(cur+1)+' / '+tracks.length:'';
+}
+function go(i,autoplay){
+ if(i<0||i>=tracks.length)return;
+ cur=i;if(audio.src)URL.revokeObjectURL(audio.src);
+ audio.src=URL.createObjectURL(tracks[i]);info();
+ if(autoplay)toggle(true);
+}
+async function toggle(force){
+ if(cur<0){$('file').click();return}
+ init();if(ctx.state==='suspended')await ctx.resume();
+ if(force===true||audio.paused)audio.play();else audio.pause();
+}
+$('play').onclick=()=>toggle();
+$('next').onclick=()=>go(cur+1,!audio.paused);
+$('prev').onclick=()=>go(audio.currentTime>3?cur:cur-1,!audio.paused);
+if(audio.currentTime>3){}
+audio.onplay=()=>$('play').textContent='Pause';
+audio.onpause=()=>$('play').textContent='Play';
+audio.onended=()=>{if(cur+1<tracks.length)go(cur+1,true)};
+audio.onloadedmetadata=()=>{$('seek').max=audio.duration||1};
+audio.ontimeupdate=()=>{if(!seeking)$('seek').value=audio.currentTime};
+let seeking=false;
+$('seek').oninput=e=>{seeking=true;audio.currentTime=+e.target.value};
+$('seek').onchange=()=>{seeking=false};
+
+all();window.addEventListener('resize',draw);
+</script></body></html>
