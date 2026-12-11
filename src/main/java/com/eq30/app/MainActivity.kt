@@ -25,7 +25,7 @@ class EqService : Service() {
     companion object {
         val F = floatArrayOf(25f, 31.5f, 40f, 50f, 63f, 80f, 100f, 125f, 160f, 200f, 250f, 315f, 400f, 500f, 630f, 800f, 1000f, 1250f, 1600f, 2000f, 2500f, 3150f, 4000f, 5000f, 6300f, 8000f, 10000f, 12500f, 16000f, 20000f)
         val gains = FloatArray(30)
-        var pre = 0f
+        var preDb = 0f
         var dp: DynamicsProcessing? = null
         var status = "Off"
         fun cut(i: Int): Float = min(F[i] * 1.1225f, 22000f)
@@ -37,8 +37,8 @@ class EqService : Service() {
             } catch (e: Throwable) {
             }
         }
-        fun setPre(g: Float) {
-            pre = g
+        fun setPreamp(g: Float) {
+            preDb = g
             try {
                 dp?.setInputGainAllChannelsTo(g)
             } catch (e: Throwable) {
@@ -51,7 +51,7 @@ class EqService : Service() {
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
         val p = getSharedPreferences("eq", Context.MODE_PRIVATE)
         for (k in 0 until 30) gains[k] = p.getFloat("g$k", 0f)
-        pre = p.getFloat("pre", 0f)
+        preDb = p.getFloat("pre", 0f)
         startFg()
         startEq()
         return START_STICKY
@@ -84,7 +84,7 @@ class EqService : Service() {
                 }
                 d.setLimiterByChannelIndex(ch, DynamicsProcessing.Limiter(true, true, 0, 1f, 60f, 10f, -2f, 0f))
             }
-            d.setInputGainAllChannelsTo(pre)
+            d.setInputGainAllChannelsTo(preDb)
             d.setEnabled(true)
             dp = d
             status = "Running on all audio output"
@@ -198,7 +198,7 @@ class MainActivity : Activity() {
         }
 
         row("Preamp", p.getFloat("pre", 0f)) { g ->
-            EqService.setPre(g)
+            EqService.setPreamp(g)
             p.edit().putFloat("pre", g).apply()
         }
         for (i in 0 until 30) {
